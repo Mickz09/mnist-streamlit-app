@@ -1,0 +1,90 @@
+"""
+train.py
+
+Train an MNIST CNN, checkpoint the best model, and save final models
+- Saves HDF5 checkpoint and SavedModel directory
+- Uses validation_split instead of the test set for validation during training
+- Adds callbacks: ModelCheckpoint, EarlyStopping, ReduceLROnPlateau
+"""
+
+import os
+import tensorflow as tf
+from tensorflow.keras import layers, models, callbacks
+from tensorflow.keras.datasets import mnist
+import numpy as np
+
+# Optional: limit GPU memory growth (prevents allocating all GPU memory)
+gpus = tf.config.experimental.list_physical_devices('GPU')
+for gpu in gpus:
+    try:
+        tf.config.experimental.set_memory_growth(gpu, True)
+    except Exception:
+        pass
+
+MODEL_DIR = "models"
+os.makedirs(MODEL_DIR, exist_ok=True)
+H5_PATH = os.path.join(MODEL_DIR, "mnist_model.h5")
+SAVED_MODEL_DIR = os.path.join(MODEL_DIR, "mnist_saved_model")
+
+def load_preprocess():
+    (x_train, y_train), (x_test, y_test) = mnist.load_data()
+    # reshape and scale to [0,1]
+    x_train = x_train.reshape((-1, 28, 28, 1)).astype("float32") / 255.0
+    x_test = x_test.reshape((-1, 28, 28, 1)).astype("float32") / 255.0
+    return (x_train, y_train), (x_test, y_test)
+
+def build_model():
+    model = models.Sequential([
+        layers.Conv2D(32, (3,3), activation="relu", input_shape=(28,28,1)),
+        layers.MaxPooling2D((2,2)),
+        layers.Conv2D(64, (3,3), activation="relu"),
+        layers.MaxPooling2D((2,2)),
+        layers.Flatten(),
+        layers.Dense(64, activation="relu"),
+        layers.Dense(10, activation="softmax")
+    ])
+    return model
+
+def main():
+    (x_train, y_train), (x_test, y_test) = load_preprocess()
+
+    model = build_model()
+    model.compile(
+        optimizer="adam",
+        loss="sparse_categorical_crossentropy",
+        metrics=["accuracy"]
+    )
+
+    # Callbacks
+    checkpoint_cb = callbacks.ModelCheckpoint(
+        H5_PATH, monitor="val_loss", save_best_only=True, verbose=1
+    )
+    earlystop_cb = callbacks.EarlyStopping(
+        monitor="val_loss", patience=4, restore_best_weights=True, verbose=1
+    )
+    reduce_lr_cb = callbacks.ReduceLROnPlateau(
+        monitor="val_loss", factor=0.5, patience=2, verbose=1
+    )
+
+    # Train: use validation_split to keep test set untouched
+    history = model.fit(
+        x_train, y_train,
+        epochs=20,
+        batch_size=128,
+        validation_split=0.1,
+        callbacks=[checkpoint_cb, earlystop_cb, reduce_lr_cb],
+        verbose=2
+    )
+
+    # Evaluate on test set
+    test_loss, test_acc = model.evaluate(x_test, y_test, verbose=2)
+    print(f"Test loss: {test_loss:.4f}  Test accuracy: {test_acc:.4f}")
+
+    # Save both HDF5 (best saved by ModelCheckpoint) and SavedModel
+    # Save current model as SavedModel directory (overwrites if exists)
+    model.save(SAVED_MODEL_DIR, overwrite=True)
+    print(f"Saved SavedModel to {SAVED_MODEL_DIR}")
+    # If checkpoint saved a best H5, it will be at H5_PATH as well.
+
+if __name__ == "__main__":
+    main()
